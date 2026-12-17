@@ -6,6 +6,16 @@ coordinates are inferred).
 """
 
 from collections import defaultdict
+import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+
+# Distinct colors for each utility class in scan-based plots
+CLASS_PLOT_COLORS = {
+    "water_pipe": "#1f77b4",
+    "drainage": "#2ca02c",
+    "electrical_cable": "#d62728",
+    "communication_cable": "#9467bd",
+}
 
 
 def build_utility_map(detections: list[dict]) -> dict[str, dict[str, list[dict]]]:
@@ -75,6 +85,69 @@ def get_map_summary(utility_map: dict[str, dict[str, list[dict]]]) -> dict:
     }
 
 
+def plot_utility_map(detections: list[dict]) -> Figure:
+    """Create a scan-based Matplotlib figure of detected utility pixel positions.
+
+    Uses image-space pixel coordinates (apex_x, apex_y) rather than GPS or
+    physical survey routes.
+    """
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.set_title("Scan-Based Utility Map (Pixel Coordinates — Not GPS)")
+    ax.set_xlabel("Horizontal Scan Position (px)")
+    ax.set_ylabel("Vertical Scan Position (px)")
+    ax.invert_yaxis()
+    ax.grid(True, linestyle="--", alpha=0.3)
+
+    if not detections:
+        ax.text(
+            0.5,
+            0.5,
+            "No utilities detected in this scan.",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+            fontsize=11,
+            color="#555555",
+        )
+        fig.tight_layout()
+        return fig
+
+    plotted_classes: set[str] = set()
+    for det in detections:
+        ax_x = det.get("apex_x")
+        ax_y = det.get("apex_y")
+        if ax_x is None or ax_y is None:
+            continue
+
+        class_name = det.get("class_name", "unknown")
+        color = CLASS_PLOT_COLORS.get(class_name, "#7f7f7f")
+        legend_label = (
+            class_name.replace("_", " ").title()
+            if class_name not in plotted_classes
+            else None
+        )
+        plotted_classes.add(class_name)
+
+        ax.scatter(ax_x, ax_y, color=color, s=90, label=legend_label, zorder=3)
+
+        depth_m = det.get("estimated_depth_m")
+        depth_text = f"\n{depth_m:.2f} m" if depth_m is not None else ""
+        ax.annotate(
+            f"{class_name}{depth_text}",
+            (ax_x, ax_y),
+            textcoords="offset points",
+            xytext=(8, -6),
+            fontsize=8,
+            color=color,
+        )
+
+    if plotted_classes:
+        ax.legend(title="Utility Class", loc="best")
+
+    fig.tight_layout()
+    return fig
+
+
 if __name__ == "__main__":
     sample_detections = [
         {
@@ -136,3 +209,9 @@ if __name__ == "__main__":
         for img_name, items in by_image.items():
             for item in items:
                 print(f"  {img_name} -> x={item['position_px']['apex_x']}, depth={item['estimated_depth_m']} m")
+
+    fig_full = plot_utility_map(sample_detections)
+    fig_empty = plot_utility_map([])
+    plt.close(fig_full)
+    plt.close(fig_empty)
+    print("\nGenerated scan-based utility map figures for sample and empty detections.")
