@@ -92,7 +92,9 @@ def plot_utility_map(detections: list[dict]) -> Figure:
     physical survey routes.
     """
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.set_title("Scan-Based Utility Map (Pixel Coordinates — Not GPS)")
+    ax.set_title(
+        "Scan-Based Utility Visualization (Pixel Coordinates — Not a Real Underground Route)"
+    )
     ax.set_xlabel("Horizontal Scan Position (px)")
     ax.set_ylabel("Vertical Scan Position (px)")
     ax.invert_yaxis()
