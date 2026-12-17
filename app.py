@@ -1,15 +1,19 @@
 """Streamlit dashboard for AI-based GPR underground utility detection and safety."""
 
+from datetime import datetime
+import io
 from pathlib import Path
 import tempfile
 import cv2
+from matplotlib.backends.backend_pdf import PdfPages
+import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
 from modules.database import get_all_detections, init_db, save_detections
 from modules.depth import add_depth_estimates
 from modules.detect import CLASS_NAMES, detect, draw_detections, load_model
-from modules.mapping import build_utility_map, get_map_summary
+from modules.mapping import build_utility_map, get_map_summary, plot_utility_map
 from modules.preprocess import preprocess
 from modules.safety import generate_safety_warnings
 
@@ -36,6 +40,67 @@ def _render_metric_cards(summary: dict) -> None:
     for idx, cls_name in enumerate(CLASS_NAMES, start=1):
         label = cls_name.replace("_", " ").title()
         cols[idx].metric(label, counts.get(cls_name, 0))
+
+
+def _build_pdf_report(history: list[dict], warning_depth_m: float) -> bytes:
+    """Build a multi-page PDF summary report from stored SQLite detections."""
+    utility_map = build_utility_map(history)
+    summary = get_map_summary(utility_map)
+    counts = summary.get("counts_by_class", {})
+    warnings = generate_safety_warnings(
+        history, shallow_depth_threshold_m=warning_depth_m
+    )
+
+    lines: list[str] = [
+        "GPR Underground Utility Detection & Excavation Safety",
+        f"Report Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        "",
+        "SUMMARY",
+        f"  Total Detections: {summary.get('total_detections', 0)}",
+    ]
+    for cls_name in CLASS_NAMES:
+        label = cls_name.replace("_", " ").title()
+        lines.append(f"  - {label}: {counts.get(cls_name, 0)}")
+
+    lines.extend(["", f"SAFETY WARNINGS (Threshold <= {warning_depth_m:.2f} m)"])
+    if warnings:
+        for alert in warnings:
+            lines.append(
+                f"  - [{alert['image_name']}] {alert['class_name']} "
+                f"({alert['estimated_depth_m']:.2f} m): {alert['message']}"
+            )
+    else:
+        lines.append("  None.")
+
+    lines.extend(["", "DETECTION DETAILS (Class | Confidence | Image | Est. Depth)"])
+    for row in history:
+        cls_name = row.get("class_name", "unknown")
+        conf = row.get("confidence")
+        conf_str = f"{float(conf):.2f}" if conf is not None else "N/A"
+        img_name = row.get("image_name", "unknown")
+        depth = row.get("estimated_depth_m")
+        depth_str = f"{float(depth):.2f} m" if depth is not None else "N/A"
+        lines.append(f"  - {cls_name} | {conf_str} | {img_name} | {depth_str}")
+
+    buffer = io.BytesIO()
+    lines_per_page = 46
+    with PdfPages(buffer) as pdf:
+        for start in range(0, len(lines), lines_per_page):
+            fig = plt.figure(figsize=(8.5, 11))
+            page_text = "\n".join(lines[start : start + lines_per_page])
+            fig.text(
+                0.06,
+                0.95,
+                page_text,
+                va="top",
+                ha="left",
+                fontsize=9,
+                family="monospace",
+            )
+            pdf.savefig(fig)
+            plt.close(fig)
+
+    return buffer.getvalue()
 
 
 def main() -> None:
@@ -188,13 +253,57 @@ def main() -> None:
             else:
                 st.write("No detections to display for this scan.")
 
+            st.divider()
+            st.subheader("Underground Utility Map Visualization")
+            if not detections:
+                st.info("No utilities detected in this scan.")
+            fig = plot_utility_map(detections)
+            st.pyplot(fig, use_container_width=True)
+            plt.close(fig)
+
     st.divider()
     with st.expander("Stored Detections History (SQLite)"):
         history = get_all_detections()
         if history:
-            st.dataframe(pd.DataFrame(history), use_container_width=True, hide_index=True)
+            export_columns = [
+                "id",
+                "image_name",
+                "class_name",
+                "confidence",
+                "x1",
+                "y1",
+                "x2",
+                "y2",
+                "apex_x",
+                "apex_y",
+                "estimated_depth_m",
+                "created_at",
+            ]
+            history_df = pd.DataFrame(history)
+            available_cols = [c for c in export_columns if c in history_df.columns]
+            history_df = history_df[available_cols]
+            st.dataframe(history_df, use_container_width=True, hide_index=True)
+
+            csv_bytes = history_df.to_csv(index=False).encode("utf-8")
+            pdf_bytes = _build_pdf_report(history, warning_depth_m=warning_depth_m)
+
+            btn_csv, btn_pdf = st.columns(2)
+            with btn_csv:
+                st.download_button(
+                    label="Download Detections CSV",
+                    data=csv_bytes,
+                    file_name="utility_detections.csv",
+                    mime="text/csv",
+                )
+            with btn_pdf:
+                st.download_button(
+                    label="Download PDF Report",
+                    data=pdf_bytes,
+                    file_name="gpr_utility_report.pdf",
+                    mime="application/pdf",
+                )
         else:
-            st.write("No detections stored in the database yet.")
+            st.info("No detections stored in the database yet. Export will be available after detections are saved.")
 
 
 if __name__ == "__main__":
