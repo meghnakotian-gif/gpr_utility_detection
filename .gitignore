@@ -17,6 +17,7 @@ runs/
 
 # Large dataset files
 datasets/
+data/simulated/
 *.zip
 *.tar
 *.tar.gz
