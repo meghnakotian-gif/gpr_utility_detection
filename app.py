@@ -20,7 +20,7 @@ from modules.depth import (
 from modules.detect import CLASS_NAMES, detect, draw_detections, load_model
 from modules.mapping import build_utility_map, get_map_summary, plot_utility_map
 from modules.preprocess import preprocess
-from modules.safety import generate_safety_warnings
+from modules.safety import add_risk_assessments, generate_safety_warnings
 
 st.set_page_config(
     page_title="GPR Underground Infrastructure Monitor",
@@ -469,6 +469,9 @@ def main() -> None:
                     )
                 for det in detections:
                     det["image_name"] = uploaded_file.name
+                add_risk_assessments(
+                    detections, shallow_threshold_m=warning_depth_m
+                )
 
                 # Draw annotated detection image and save to SQLite
                 annotated_bgr = draw_detections(cleaned_path, detections)
@@ -565,6 +568,60 @@ def main() -> None:
                     st.success(
                         f"No shallow utilities detected at or above the {warning_depth_m:.2f} m threshold."
                     )
+
+                if detections:
+                    high_count = sum(1 for d in detections if d.get("risk_level") == "High")
+                    med_count = sum(1 for d in detections if d.get("risk_level") == "Medium")
+                    low_count = sum(1 for d in detections if d.get("risk_level") == "Low")
+
+                    r_cols = st.columns(3)
+                    r_cols[0].metric("High Risk", high_count)
+                    r_cols[1].metric("Medium Risk", med_count)
+                    r_cols[2].metric("Low Risk", low_count)
+
+                    badge_styles = {
+                        "High": ("#991B1B", "#FEE2E2", "#FCA5A5"),
+                        "Medium": ("#92400E", "#FEF3C7", "#FCD34D"),
+                        "Low": ("#166534", "#DCFCE7", "#86EFAC"),
+                    }
+                    badges_html = []
+                    for d in detections:
+                        lvl = d.get("risk_level", "Low")
+                        score = d.get("risk_score", 0)
+                        fg, bg, border = badge_styles.get(lvl, ("#1F2937", "#F3F4F6", "#D1D5DB"))
+                        cls_label = d.get("class_name", "unknown").replace("_", " ").title()
+                        badges_html.append(
+                            f'<span style="display:inline-block;margin:0.2rem 0.4rem 0.2rem 0;'
+                            f'padding:0.3rem 0.7rem;border-radius:999px;font-size:0.82rem;'
+                            f'font-weight:600;color:{fg};background:{bg};border:1px solid {border};">'
+                            f'{cls_label}: {lvl} ({score}/100)</span>'
+                        )
+                    st.markdown("".join(badges_html), unsafe_allow_html=True)
+
+                    risk_df = pd.DataFrame(detections)[
+                        [
+                            "class_name",
+                            "estimated_depth_m",
+                            "confidence",
+                            "risk_level",
+                            "suggested_hand_dig_buffer_m",
+                            "reason",
+                        ]
+                    ].rename(
+                        columns={
+                            "class_name": "Utility Class",
+                            "estimated_depth_m": "Est. Depth (m)",
+                            "confidence": "Confidence",
+                            "risk_level": "Risk Level",
+                            "suggested_hand_dig_buffer_m": "Suggested Hand-Dig Buffer (m)",
+                            "reason": "Reason",
+                        }
+                    )
+                    st.dataframe(risk_df, use_container_width=True, hide_index=True)
+                else:
+                    st.info("No detections available for risk assessment.")
+
+                st.caption("Illustrative risk estimate, not certified excavation-safety guidance.")
 
     if nav_view in ("Full Dashboard", "Detection History"):
         st.divider()
