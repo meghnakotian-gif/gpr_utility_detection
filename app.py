@@ -10,8 +10,13 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+from landing import render_landing
 from modules.database import get_all_detections, init_db, save_detections
-from modules.depth import add_depth_estimates
+from modules.depth import (
+    SOIL_PERMITTIVITY,
+    add_calibrated_depths,
+    add_depth_estimates,
+)
 from modules.detect import CLASS_NAMES, detect, draw_detections, load_model
 from modules.mapping import build_utility_map, get_map_summary, plot_utility_map
 from modules.preprocess import preprocess
@@ -216,7 +221,14 @@ def _build_pdf_report(history: list[dict], warning_depth_m: float) -> bytes:
     return buffer.getvalue()
 
 
-def _render_overview_status(model_path: str, max_depth_m: float, warning_depth_m: float, history_count: int) -> None:
+def _render_overview_status(
+    model_path: str,
+    max_depth_m: float,
+    warning_depth_m: float,
+    history_count: int,
+    depth_method: str,
+    soil_type: str,
+) -> None:
     """Section 1: Render project overview banner and system status strip."""
     st.markdown(
         """
@@ -255,10 +267,16 @@ def _render_overview_status(model_path: str, max_depth_m: float, warning_depth_m
             f'<div class="status-value">{history_count} Stored Record(s)</div></div>',
             unsafe_allow_html=True,
         )
+    soil_label = soil_type.replace("_", " ").title()
+    depth_summary = (
+        f"{depth_method} ({soil_label})"
+        if depth_method == "Calibrated"
+        else f"{depth_method} (0.0 – {max_depth_m:.1f} m)"
+    )
     with s_cols[2]:
         st.markdown(
-            f'<div class="status-card"><div class="status-label">Depth Scale</div>'
-            f'<div class="status-value">0.0 – {max_depth_m:.1f} m (Approx.)</div></div>',
+            f'<div class="status-card"><div class="status-label">Depth Method</div>'
+            f'<div class="status-value">{depth_summary}</div></div>',
             unsafe_allow_html=True,
         )
     with s_cols[3]:
@@ -325,6 +343,10 @@ def _render_history_section(history: list[dict], warning_depth_m: float) -> None
 
 def main() -> None:
     """Render the GPR B-scan upload, detection, mapping, and safety dashboard."""
+    if not st.session_state.get("launched"):
+        render_landing()
+        st.stop()
+
     _apply_custom_theme()
 
     # Ensure the SQLite database exists before any queries
@@ -333,6 +355,9 @@ def main() -> None:
     with st.sidebar:
         st.markdown("### GPR Monitor")
         st.caption("Subsurface Utility Inspection")
+        if st.button("Back to Home", use_container_width=True):
+            st.session_state["launched"] = False
+            st.rerun()
         st.divider()
 
         nav_view = st.radio(
@@ -345,6 +370,17 @@ def main() -> None:
         st.markdown("#### Pipeline Configuration")
         model_path = st.text_input("YOLO model path", value="models/gpr_yolo.pt")
         conf_threshold = st.slider("Confidence threshold", 0.05, 0.95, 0.25, 0.05)
+        depth_method = st.radio(
+            "Depth estimation method", options=["Calibrated", "Simple"], index=0
+        )
+        soil_type = st.selectbox(
+            "Soil type",
+            options=list(SOIL_PERMITTIVITY.keys()),
+            format_func=lambda s: s.replace("_", " ").title(),
+        )
+        time_window_ns = st.number_input(
+            "Time window (ns)", min_value=1.0, max_value=500.0, value=40.0, step=5.0
+        )
         max_depth_m = st.number_input(
             "Assumed max depth (m)", min_value=0.5, max_value=20.0, value=3.0, step=0.5
         )
@@ -364,6 +400,8 @@ def main() -> None:
         max_depth_m=max_depth_m,
         warning_depth_m=warning_depth_m,
         history_count=len(initial_history),
+        depth_method=depth_method,
+        soil_type=soil_type,
     )
 
     if nav_view in ("Full Dashboard", "Scan Analysis"):
@@ -418,9 +456,17 @@ def main() -> None:
 
                 # Estimate depth and attach image name
                 image_height = cleaned_img.shape[0]
-                add_depth_estimates(
-                    detections, image_height=image_height, max_depth_m=max_depth_m
-                )
+                if depth_method == "Calibrated":
+                    add_calibrated_depths(
+                        detections,
+                        image_height=image_height,
+                        time_window_ns=time_window_ns,
+                        soil_type=soil_type,
+                    )
+                else:
+                    add_depth_estimates(
+                        detections, image_height=image_height, max_depth_m=max_depth_m
+                    )
                 for det in detections:
                     det["image_name"] = uploaded_file.name
 
