@@ -18,9 +18,117 @@ from modules.preprocess import preprocess
 from modules.safety import generate_safety_warnings
 
 st.set_page_config(
-    page_title="GPR Utility Detection & Excavation Safety",
+    page_title="GPR Underground Infrastructure Monitor",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
+
+
+def _apply_custom_theme() -> None:
+    """Apply a clean navy, white, and subtle blue engineering UI theme."""
+    st.markdown(
+        """
+        <style>
+        /* Main canvas background */
+        .stApp {
+            background-color: #F4F7FB;
+            color: #0F2342;
+        }
+        /* Sidebar styling */
+        section[data-testid="stSidebar"] {
+            background-color: #0B1F3A;
+            border-right: 1px solid #1B365D;
+        }
+        section[data-testid="stSidebar"] * {
+            color: #E8F0FA;
+        }
+        section[data-testid="stSidebar"] input,
+        section[data-testid="stSidebar"] .stTextInput input {
+            background-color: #132D54;
+            color: #FFFFFF;
+            border: 1px solid #2A4B7C;
+        }
+        /* Hero header banner */
+        .hero-banner {
+            background: linear-gradient(135deg, #0B1F3A 0%, #153B6E 100%);
+            padding: 1.5rem 1.8rem;
+            border-radius: 10px;
+            color: #FFFFFF;
+            margin-bottom: 1.25rem;
+            border-left: 5px solid #3B82F6;
+        }
+        .hero-title {
+            font-size: 1.65rem;
+            font-weight: 700;
+            margin: 0 0 0.35rem 0;
+            letter-spacing: -0.01em;
+            color: #FFFFFF;
+        }
+        .hero-subtitle {
+            font-size: 0.95rem;
+            margin: 0;
+            color: #CFE0F5;
+            line-height: 1.45;
+        }
+        /* Section headers */
+        .section-header {
+            font-size: 1.15rem;
+            font-weight: 650;
+            color: #0B1F3A;
+            margin-top: 0.5rem;
+            margin-bottom: 0.15rem;
+        }
+        .section-desc {
+            font-size: 0.88rem;
+            color: #4A607A;
+            margin-bottom: 0.85rem;
+        }
+        /* Consistent metric cards */
+        div[data-testid="stMetric"] {
+            background-color: #FFFFFF;
+            border: 1px solid #D6E2F0;
+            border-top: 3px solid #1D63DC;
+            border-radius: 8px;
+            padding: 0.85rem 1rem;
+            box-shadow: 0 1px 2px rgba(11, 31, 58, 0.04);
+        }
+        div[data-testid="stMetricLabel"] {
+            color: #4A607A;
+            font-size: 0.82rem;
+            font-weight: 600;
+        }
+        div[data-testid="stMetricValue"] {
+            color: #0B1F3A;
+            font-size: 1.55rem;
+            font-weight: 700;
+        }
+        /* Status pills */
+        .status-card {
+            background-color: #FFFFFF;
+            border: 1px solid #D6E2F0;
+            border-radius: 8px;
+            padding: 0.75rem 1rem;
+            margin-bottom: 0.5rem;
+        }
+        .status-label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #5A718B;
+            font-weight: 600;
+            margin-bottom: 0.2rem;
+        }
+        .status-value {
+            font-size: 0.98rem;
+            font-weight: 650;
+            color: #0B1F3A;
+        }
+        .status-ok { color: #157347; }
+        .status-warn { color: #B45309; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 @st.cache_resource
@@ -29,12 +137,17 @@ def get_yolo_model(model_path: str):
     return load_model(model_path)
 
 
+def _render_section_heading(title: str, description: str) -> None:
+    """Render a consistent section heading and short description."""
+    st.markdown(f'<div class="section-header">{title}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="section-desc">{description}</div>', unsafe_allow_html=True)
+
+
 def _render_metric_cards(summary: dict) -> None:
-    """Render metric cards for total detections and each utility class."""
+    """Render minimal, consistent metric cards for total and per-class counts."""
     counts = summary.get("counts_by_class", {})
     total = summary.get("total_detections", 0)
 
-    st.subheader("Detection Summary")
     cols = st.columns(5)
     cols[0].metric("Total Detections", total)
     for idx, cls_name in enumerate(CLASS_NAMES, start=1):
@@ -103,185 +216,85 @@ def _build_pdf_report(history: list[dict], warning_depth_m: float) -> bytes:
     return buffer.getvalue()
 
 
-def main() -> None:
-    """Render the GPR B-scan upload, detection, mapping, and safety dashboard."""
-    st.title("GPR Underground Utility Detection & Excavation Safety")
-    st.caption(
-        "AI-assisted Ground Penetrating Radar (GPR) B-scan analysis pipeline: "
-        "OpenCV preprocessing, YOLO utility detection, approximate depth estimation, "
-        "SQLite logging, and illustrative excavation safety alerts."
+def _render_overview_status(model_path: str, max_depth_m: float, warning_depth_m: float, history_count: int) -> None:
+    """Section 1: Render project overview banner and system status strip."""
+    st.markdown(
+        """
+        <div class="hero-banner">
+            <div class="hero-title">Underground Infrastructure Monitoring &amp; GPR Analysis</div>
+            <p class="hero-subtitle">
+                AI-assisted Ground Penetrating Radar (GPR) B-scan inspection for utility detection,
+                pixel-based depth estimation, scan mapping, and illustrative excavation safety alerts.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
-    # Ensure the SQLite database exists before any queries
-    init_db()
-
-    with st.sidebar:
-        st.header("Pipeline Configuration")
-        model_path = st.text_input("YOLO model path", value="models/gpr_yolo.pt")
-        conf_threshold = st.slider("Confidence threshold", 0.05, 0.95, 0.25, 0.05)
-        max_depth_m = st.number_input(
-            "Assumed max depth (m)", min_value=0.5, max_value=20.0, value=3.0, step=0.5
-        )
-        warning_depth_m = st.number_input(
-            "Shallow warning threshold (m)", min_value=0.1, max_value=5.0, value=0.5, step=0.1
-        )
-        st.divider()
-        st.info(
-            "Depths and safety warnings are approximate, pixel-based demo estimates "
-            "requiring calibration with field GPR data. Not certified excavation guidance."
-        )
-
-    st.subheader("1. Upload GPR B-Scan")
-    uploaded_file = st.file_uploader(
-        "Select a GPR B-scan image (.png, .jpg, .jpeg, .bmp, .tif, .tiff)",
-        type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
+    _render_section_heading(
+        "1. Overview & System Status",
+        "Live status of the detection model, SQLite storage, and active depth/safety parameters.",
+    )
+    model_ready = Path(model_path).exists()
+    model_status_html = (
+        '<span class="status-ok">Model Weights Ready</span>'
+        if model_ready
+        else '<span class="status-warn">Weights Not Found</span>'
     )
 
-    if uploaded_file is None:
-        st.info("Upload a simulated or sample GPR B-scan image to run the detection pipeline.")
-    else:
-        suffix = Path(uploaded_file.name).suffix or ".png"
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            tmp_dir_path = Path(tmp_dir)
-            raw_path = tmp_dir_path / f"uploaded{suffix}"
-            raw_path.write_bytes(uploaded_file.getvalue())
+    s_cols = st.columns(4)
+    with s_cols[0]:
+        st.markdown(
+            f'<div class="status-card"><div class="status-label">YOLO Model</div>'
+            f'<div class="status-value">{model_status_html}</div></div>',
+            unsafe_allow_html=True,
+        )
+    with s_cols[1]:
+        st.markdown(
+            f'<div class="status-card"><div class="status-label">SQLite Database</div>'
+            f'<div class="status-value">{history_count} Stored Record(s)</div></div>',
+            unsafe_allow_html=True,
+        )
+    with s_cols[2]:
+        st.markdown(
+            f'<div class="status-card"><div class="status-label">Depth Scale</div>'
+            f'<div class="status-value">0.0 – {max_depth_m:.1f} m (Approx.)</div></div>',
+            unsafe_allow_html=True,
+        )
+    with s_cols[3]:
+        st.markdown(
+            f'<div class="status-card"><div class="status-label">Safety Threshold</div>'
+            f'<div class="status-value">&le; {warning_depth_m:.2f} m</div></div>',
+            unsafe_allow_html=True,
+        )
 
-            # Validate that the uploaded bytes decode as an image
-            raw_img = cv2.imread(str(raw_path), cv2.IMREAD_UNCHANGED)
-            if raw_img is None:
-                st.error("Invalid image file. Please upload a valid GPR B-scan image.")
-                return
 
-            # Run preprocessing
-            try:
-                cleaned_img = preprocess(raw_path)
-            except Exception as exc:
-                st.error(f"Preprocessing failed: {exc}")
-                return
+def _render_history_section(history: list[dict], warning_depth_m: float) -> None:
+    """Section 7: Render stored SQLite detection history and CSV/PDF exports."""
+    _render_section_heading(
+        "7. Detection History",
+        "All detections persisted in the local SQLite database with CSV and PDF report export.",
+    )
+    if history:
+        export_columns = [
+            "id",
+            "image_name",
+            "class_name",
+            "confidence",
+            "x1",
+            "y1",
+            "x2",
+            "y2",
+            "apex_x",
+            "apex_y",
+            "estimated_depth_m",
+            "created_at",
+        ]
+        history_df = pd.DataFrame(history)
+        available_cols = [c for c in export_columns if c in history_df.columns]
+        history_df = history_df[available_cols]
 
-            cleaned_path = tmp_dir_path / "preprocessed.png"
-            cv2.imwrite(str(cleaned_path), cleaned_img)
-
-            # Load YOLO model and run detection
-            try:
-                model = get_yolo_model(model_path)
-                detections = detect(model, cleaned_path, conf=conf_threshold)
-            except FileNotFoundError as exc:
-                st.error(
-                    f"Model not found ({exc}). Place trained weights at `{model_path}` "
-                    "or update the model path in the sidebar."
-                )
-                return
-            except Exception as exc:
-                st.error(f"Detection failed: {exc}")
-                return
-
-            # Estimate depth and attach image name
-            image_height = cleaned_img.shape[0]
-            add_depth_estimates(detections, image_height=image_height, max_depth_m=max_depth_m)
-            for det in detections:
-                det["image_name"] = uploaded_file.name
-
-            # Draw annotated detection image and save to SQLite
-            annotated_bgr = draw_detections(cleaned_path, detections)
-            annotated_rgb = cv2.cvtColor(annotated_bgr, cv2.COLOR_BGR2RGB)
-
-            if detections:
-                saved_count = save_detections(detections, uploaded_file.name)
-                st.success(
-                    f"Processed `{uploaded_file.name}`: detected and saved {saved_count} utility(ies) to SQLite."
-                )
-            else:
-                st.info(
-                    f"Processed `{uploaded_file.name}`: no utilities detected above confidence {conf_threshold:.2f}."
-                )
-
-            utility_map = build_utility_map(detections)
-            summary = get_map_summary(utility_map)
-            _render_metric_cards(summary)
-
-            st.divider()
-            st.subheader("2. B-Scan Comparison")
-            col_orig, col_annot = st.columns(2)
-            with col_orig:
-                with st.container(border=True):
-                    st.markdown("**Original Uploaded Image**")
-                    st.image(uploaded_file.getvalue(), use_container_width=True)
-            with col_annot:
-                with st.container(border=True):
-                    st.markdown("**Annotated Detection Output**")
-                    st.image(annotated_rgb, use_container_width=True)
-
-            st.divider()
-            st.subheader("3. Excavation Safety Warnings")
-            warnings = generate_safety_warnings(
-                detections, shallow_depth_threshold_m=warning_depth_m
-            )
-            if warnings:
-                for alert in warnings:
-                    st.warning(alert["message"])
-            else:
-                st.success(
-                    f"No shallow utilities detected at or above the {warning_depth_m:.2f} m threshold."
-                )
-
-            st.divider()
-            st.subheader("4. Detection Results")
-            if detections:
-                tab_table, tab_map = st.tabs(["Detection Table", "Utility Map Summary"])
-                with tab_table:
-                    df = pd.DataFrame(detections)[
-                        [
-                            "class_name",
-                            "confidence",
-                            "apex_x",
-                            "apex_y",
-                            "estimated_depth_m",
-                        ]
-                    ].rename(
-                        columns={
-                            "class_name": "Utility Class",
-                            "confidence": "Confidence",
-                            "apex_x": "Apex X (px)",
-                            "apex_y": "Apex Y (px)",
-                            "estimated_depth_m": "Est. Depth (m)",
-                        }
-                    )
-                    st.dataframe(df, use_container_width=True, hide_index=True)
-                with tab_map:
-                    st.json(utility_map)
-            else:
-                st.write("No detections to display for this scan.")
-
-            st.divider()
-            st.subheader("Underground Utility Map Visualization")
-            if not detections:
-                st.info("No utilities detected in this scan.")
-            fig = plot_utility_map(detections)
-            st.pyplot(fig, use_container_width=True)
-            plt.close(fig)
-
-    st.divider()
-    with st.expander("Stored Detections History (SQLite)"):
-        history = get_all_detections()
-        if history:
-            export_columns = [
-                "id",
-                "image_name",
-                "class_name",
-                "confidence",
-                "x1",
-                "y1",
-                "x2",
-                "y2",
-                "apex_x",
-                "apex_y",
-                "estimated_depth_m",
-                "created_at",
-            ]
-            history_df = pd.DataFrame(history)
-            available_cols = [c for c in export_columns if c in history_df.columns]
-            history_df = history_df[available_cols]
+        with st.container(border=True):
             st.dataframe(history_df, use_container_width=True, hide_index=True)
 
             csv_bytes = history_df.to_csv(index=False).encode("utf-8")
@@ -294,6 +307,7 @@ def main() -> None:
                     data=csv_bytes,
                     file_name="utility_detections.csv",
                     mime="text/csv",
+                    use_container_width=True,
                 )
             with btn_pdf:
                 st.download_button(
@@ -301,9 +315,215 @@ def main() -> None:
                     data=pdf_bytes,
                     file_name="gpr_utility_report.pdf",
                     mime="application/pdf",
+                    use_container_width=True,
                 )
+    else:
+        st.info(
+            "No detections stored in the database yet. Upload and analyze a GPR B-scan to populate history and enable exports."
+        )
+
+
+def main() -> None:
+    """Render the GPR B-scan upload, detection, mapping, and safety dashboard."""
+    _apply_custom_theme()
+
+    # Ensure the SQLite database exists before any queries
+    init_db()
+
+    with st.sidebar:
+        st.markdown("### GPR Monitor")
+        st.caption("Subsurface Utility Inspection")
+        st.divider()
+
+        nav_view = st.radio(
+            "Navigation",
+            options=["Full Dashboard", "Scan Analysis", "Detection History"],
+            index=0,
+        )
+
+        st.divider()
+        st.markdown("#### Pipeline Configuration")
+        model_path = st.text_input("YOLO model path", value="models/gpr_yolo.pt")
+        conf_threshold = st.slider("Confidence threshold", 0.05, 0.95, 0.25, 0.05)
+        max_depth_m = st.number_input(
+            "Assumed max depth (m)", min_value=0.5, max_value=20.0, value=3.0, step=0.5
+        )
+        warning_depth_m = st.number_input(
+            "Shallow warning threshold (m)", min_value=0.1, max_value=5.0, value=0.5, step=0.1
+        )
+
+        st.divider()
+        st.caption(
+            "Note: Depth estimates and safety warnings are approximate, pixel-based "
+            "demonstration outputs requiring field GPR calibration. Not certified excavation guidance."
+        )
+
+    initial_history = get_all_detections()
+    _render_overview_status(
+        model_path=model_path,
+        max_depth_m=max_depth_m,
+        warning_depth_m=warning_depth_m,
+        history_count=len(initial_history),
+    )
+
+    if nav_view in ("Full Dashboard", "Scan Analysis"):
+        st.divider()
+        _render_section_heading(
+            "2. GPR Image Upload & Scan Analysis",
+            "Upload a simulated or sample GPR B-scan image to run preprocessing, YOLO detection, and depth estimation.",
+        )
+        uploaded_file = st.file_uploader(
+            "Select a GPR B-scan image (.png, .jpg, .jpeg, .bmp, .tif, .tiff)",
+            type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
+        )
+
+        if uploaded_file is None:
+            st.info("Upload a GPR B-scan image above to start the detection pipeline.")
         else:
-            st.info("No detections stored in the database yet. Export will be available after detections are saved.")
+            suffix = Path(uploaded_file.name).suffix or ".png"
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_dir_path = Path(tmp_dir)
+                raw_path = tmp_dir_path / f"uploaded{suffix}"
+                raw_path.write_bytes(uploaded_file.getvalue())
+
+                # Validate that the uploaded bytes decode as an image
+                raw_img = cv2.imread(str(raw_path), cv2.IMREAD_UNCHANGED)
+                if raw_img is None:
+                    st.error("Invalid image file. Please upload a valid GPR B-scan image.")
+                    return
+
+                # Run preprocessing
+                try:
+                    cleaned_img = preprocess(raw_path)
+                except Exception as exc:
+                    st.error(f"Preprocessing failed: {exc}")
+                    return
+
+                cleaned_path = tmp_dir_path / "preprocessed.png"
+                cv2.imwrite(str(cleaned_path), cleaned_img)
+
+                # Load YOLO model and run detection
+                try:
+                    model = get_yolo_model(model_path)
+                    detections = detect(model, cleaned_path, conf=conf_threshold)
+                except FileNotFoundError as exc:
+                    st.error(
+                        f"Model not found ({exc}). Place trained weights at `{model_path}` "
+                        "or update the model path in the sidebar."
+                    )
+                    return
+                except Exception as exc:
+                    st.error(f"Detection failed: {exc}")
+                    return
+
+                # Estimate depth and attach image name
+                image_height = cleaned_img.shape[0]
+                add_depth_estimates(
+                    detections, image_height=image_height, max_depth_m=max_depth_m
+                )
+                for det in detections:
+                    det["image_name"] = uploaded_file.name
+
+                # Draw annotated detection image and save to SQLite
+                annotated_bgr = draw_detections(cleaned_path, detections)
+                annotated_rgb = cv2.cvtColor(annotated_bgr, cv2.COLOR_BGR2RGB)
+
+                if detections:
+                    saved_count = save_detections(detections, uploaded_file.name)
+                    st.success(
+                        f"Scan `{uploaded_file.name}` complete: {saved_count} utility(ies) detected and saved to SQLite."
+                    )
+                else:
+                    st.info(
+                        f"Scan `{uploaded_file.name}` complete: no utilities detected above confidence {conf_threshold:.2f}."
+                    )
+
+                utility_map = build_utility_map(detections)
+                summary = get_map_summary(utility_map)
+                _render_metric_cards(summary)
+
+                # Section 3: Original and Annotated Image Comparison
+                st.divider()
+                _render_section_heading(
+                    "3. Original & Annotated Image Comparison",
+                    "Side-by-side view of the uploaded raw B-scan and the preprocessed YOLO detection output.",
+                )
+                col_orig, col_annot = st.columns(2)
+                with col_orig:
+                    with st.container(border=True):
+                        st.markdown("**Original Uploaded B-Scan**")
+                        st.image(uploaded_file.getvalue(), use_container_width=True)
+                with col_annot:
+                    with st.container(border=True):
+                        st.markdown("**Preprocessed & Annotated Detections**")
+                        st.image(annotated_rgb, use_container_width=True)
+
+                # Section 4: Utility Detection Results
+                st.divider()
+                _render_section_heading(
+                    "4. Utility Detection Results",
+                    "Detected utility classes, confidence scores, hyperbola apex pixel coordinates, and estimated depths.",
+                )
+                if detections:
+                    tab_table, tab_map = st.tabs(["Detection Table", "Structured Map Data"])
+                    with tab_table:
+                        df = pd.DataFrame(detections)[
+                            [
+                                "class_name",
+                                "confidence",
+                                "apex_x",
+                                "apex_y",
+                                "estimated_depth_m",
+                            ]
+                        ].rename(
+                            columns={
+                                "class_name": "Utility Class",
+                                "confidence": "Confidence",
+                                "apex_x": "Apex X (px)",
+                                "apex_y": "Apex Y (px)",
+                                "estimated_depth_m": "Est. Depth (m)",
+                            }
+                        )
+                        st.dataframe(df, use_container_width=True, hide_index=True)
+                    with tab_map:
+                        st.json(utility_map)
+                else:
+                    st.info("No utility detections to tabulate for this scan.")
+
+                # Section 5: Underground Utility Scan Visualization
+                st.divider()
+                _render_section_heading(
+                    "5. Underground Utility Scan Visualization",
+                    "Scan-based pixel-coordinate plot of detected utilities (illustrative image space, not GPS or physical routes).",
+                )
+                with st.container(border=True):
+                    if not detections:
+                        st.info("No utilities detected in this scan.")
+                    fig = plot_utility_map(detections)
+                    st.pyplot(fig, use_container_width=True)
+                    plt.close(fig)
+
+                # Section 6: Depth Estimation & Safety Warnings
+                st.divider()
+                _render_section_heading(
+                    "6. Depth Estimation & Safety Warnings",
+                    f"Approximate pixel-based depth scale (0.0–{max_depth_m:.1f} m) and illustrative shallow-utility alerts (≤ {warning_depth_m:.2f} m).",
+                )
+                warnings = generate_safety_warnings(
+                    detections, shallow_depth_threshold_m=warning_depth_m
+                )
+                if warnings:
+                    for alert in warnings:
+                        st.warning(alert["message"])
+                else:
+                    st.success(
+                        f"No shallow utilities detected at or above the {warning_depth_m:.2f} m threshold."
+                    )
+
+    if nav_view in ("Full Dashboard", "Detection History"):
+        st.divider()
+        latest_history = get_all_detections()
+        _render_history_section(latest_history, warning_depth_m=warning_depth_m)
 
 
 if __name__ == "__main__":
