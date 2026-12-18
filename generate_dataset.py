@@ -67,6 +67,7 @@ def draw_hyperbola(
     class_id: int,
     apex_x: int,
     apex_y: int,
+    hard: bool = False,
 ) -> tuple[int, int, int, int]:
     """Draw a bright hyperbola with dark side bands and return its pixel bbox."""
     spec = CLASS_SPECS[class_id]
@@ -74,6 +75,12 @@ def draw_hyperbola(
     half_w = int(rng.integers(*spec["half_width"]))
     amplitude = rng.uniform(*spec["amplitude"])
     sigma = rng.uniform(*spec["thickness"])
+
+    if hard:
+        # Vary hyperbola width and brightness, and partly fade some utilities
+        spread *= float(rng.uniform(0.8, 1.25))
+        half_w = max(18, int(round(half_w * rng.uniform(0.75, 1.3))))
+        amplitude *= float(rng.uniform(0.55, 1.35))
 
     x_min = max(0, apex_x - half_w)
     x_max = min(IMG_SIZE - 1, apex_x + half_w)
@@ -88,6 +95,11 @@ def draw_hyperbola(
     # Taper amplitude slightly toward the wings
     wing_dist = np.abs(x_grid - apex_x) / max(half_w, 1)
     taper = np.clip(1.0 - 0.45 * (wing_dist**2), 0.25, 1.0)
+    if hard and rng.random() < 0.45:
+        # Partly fade one side or outer wing of the hyperbola
+        side_sign = 1.0 if rng.random() < 0.5 else -1.0
+        fade_mask = np.clip(1.0 - 0.65 * np.maximum(0.0, side_sign * (x_grid - apex_x) / max(half_w, 1)), 0.2, 1.0)
+        taper = taper * fade_mask
 
     # Ricker-like wavelet: bright central ridge flanked by a dark band on each side
     dy = y_grid - y_curve
@@ -112,8 +124,62 @@ def to_yolo_line(class_id: int, bbox: tuple[int, int, int, int]) -> str:
     return f"{class_id} {xc:.6f} {yc:.6f} {w:.6f} {h:.6f}"
 
 
+def _apply_hard_variations(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Apply realistic GPR clutter, depth attenuation, blur, and wide-range noise."""
+    out = img.astype(np.float32)
+    y = np.arange(IMG_SIZE, dtype=np.float32)[:, None]
+
+    # 1. Depth-fading gain (deeper = weaker signal contrast around mean)
+    bottom_gain = float(rng.uniform(0.4, 0.7))
+    depth_gain = 1.0 - (1.0 - bottom_gain) * (y / float(IMG_SIZE))
+    mean_val = float(np.mean(out))
+    out = mean_val + (out - mean_val) * depth_gain
+
+    # 2. Bright direct ground-wave band near the top
+    gw_center = float(rng.uniform(12.0, 32.0))
+    gw_sigma = float(rng.uniform(5.0, 11.0))
+    gw_amp = float(rng.uniform(35.0, 75.0))
+    out += gw_amp * np.exp(-((y - gw_center) ** 2) / (2.0 * gw_sigma**2))
+
+    # 3. Faint horizontal soil layers
+    for _ in range(int(rng.integers(2, 5))):
+        ly = float(rng.uniform(60.0, IMG_SIZE - 40.0))
+        l_amp = float(rng.uniform(-14.0, 14.0))
+        l_sig = float(rng.uniform(3.0, 8.0))
+        out += l_amp * np.exp(-((y - ly) ** 2) / (2.0 * l_sig**2))
+
+    # 4. Small speckle clutter reflections
+    for _ in range(int(rng.integers(15, 40))):
+        cx = int(rng.integers(10, IMG_SIZE - 10))
+        cy = int(rng.integers(20, IMG_SIZE - 20))
+        rx = int(rng.integers(3, 10))
+        ry = int(rng.integers(2, 5))
+        amp = float(rng.uniform(-35.0, 45.0))
+        x0, x1 = max(0, cx - rx), min(IMG_SIZE, cx + rx + 1)
+        y0, y1 = max(0, cy - ry), min(IMG_SIZE, cy + ry + 1)
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        blob = np.exp(-(((xx - cx) / max(rx, 1)) ** 2 + ((yy - cy) / max(ry, 1)) ** 2))
+        out[y0:y1, x0:x1] += amp * blob
+
+    # 5. Random brightness and contrast
+    contrast = float(rng.uniform(0.75, 1.3))
+    brightness = float(rng.uniform(-22.0, 22.0))
+    out = (out - 128.0) * contrast + 128.0 + brightness
+
+    # 6. Random Gaussian blur
+    k = int(rng.choice([0, 3, 5]))
+    if k > 0:
+        out = cv2.GaussianBlur(out, (k, k), 0)
+
+    # 7. Wide-range Gaussian noise
+    extra_sigma = float(rng.uniform(8.0, 30.0))
+    out += rng.normal(0.0, extra_sigma, size=out.shape).astype(np.float32)
+    return out
+
+
 def generate_sample(
     rng: np.random.Generator,
+    hard: bool = False,
 ) -> tuple[np.ndarray, list[tuple[int, int, int, tuple[int, int, int, int]]]]:
     """Generate one 640x640 B-scan image and list of (class_id, apex_x, apex_y, bbox)."""
     img = make_background(rng)
@@ -130,8 +196,11 @@ def generate_sample(
             if all(abs(ax - px) > 70 or abs(ay - py) > 65 for px, py in placed_apexes):
                 break
         placed_apexes.append((ax, ay))
-        bbox = draw_hyperbola(img, rng, class_id, ax, ay)
+        bbox = draw_hyperbola(img, rng, class_id, ax, ay, hard=hard)
         utilities.append((class_id, ax, ay, bbox))
+
+    if hard:
+        img = _apply_hard_variations(img, rng)
 
     img_u8 = np.clip(img, 0, 255).astype(np.uint8)
     return img_u8, utilities
@@ -192,10 +261,21 @@ def save_preview(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate simulated GPR B-scan dataset.")
     parser.add_argument("--num", type=int, default=300, help="Total images to generate.")
+    parser.add_argument(
+        "--hard",
+        action="store_true",
+        help="Add realistic clutter, depth attenuation, blur, and wide-range noise.",
+    )
+    parser.add_argument(
+        "--out",
+        type=str,
+        default="data/simulated",
+        help="Output dataset root directory.",
+    )
     args = parser.parse_args()
 
     rng = np.random.default_rng(SEED)
-    out_root = Path("data/simulated")
+    out_root = Path(args.out)
     for split in ("train", "val"):
         (out_root / "images" / split).mkdir(parents=True, exist_ok=True)
         (out_root / "labels" / split).mkdir(parents=True, exist_ok=True)
@@ -213,7 +293,7 @@ def main() -> None:
         img_name = f"bscan_{idx:04d}.png"
         label_name = f"bscan_{idx:04d}.txt"
 
-        img_u8, utilities = generate_sample(rng)
+        img_u8, utilities = generate_sample(rng, hard=args.hard)
         cv2.imwrite(str(out_root / "images" / split / img_name), img_u8)
 
         yolo_lines = []
