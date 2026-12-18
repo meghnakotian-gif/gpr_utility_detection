@@ -6,6 +6,8 @@ coordinates are inferred).
 """
 
 from collections import defaultdict
+from pathlib import Path
+from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 
@@ -150,6 +152,116 @@ def plot_utility_map(detections: list[dict]) -> Figure:
     return fig
 
 
+def plot_cross_section(
+    detections: list[dict],
+    image_width: int = 640,
+    max_depth_m: float = 3.0,
+) -> Figure:
+    """Create a scan-based subsurface cross-section Matplotlib figure.
+
+    Maps horizontal scan pixel position (apex_x) against approximate
+    estimated depth (m) with no GPS or physical route claims.
+    """
+    fig, ax = plt.subplots(figsize=(8.5, 5))
+    ax.set_title("Cross-Section View (scan-based, approximate)")
+    ax.set_xlabel("Horizontal Scan Position (px)")
+    ax.set_ylabel("Estimated Depth (m)")
+
+    safe_width = max(1, int(image_width))
+    safe_depth = max(0.5, float(max_depth_m))
+    ax.set_xlim(0, safe_width)
+    # Inverted y-axis with slight headroom so the 0 m ground-surface line is clear
+    ax.set_ylim(safe_depth, -0.15)
+
+    # Lightly shade horizontal soil layers
+    band_edges = [0.0, safe_depth / 3.0, 2.0 * safe_depth / 3.0, safe_depth]
+    band_colors = ["#F8F5EE", "#F1ECE1", "#EAE3D5"]
+    for idx in range(3):
+        ax.axhspan(
+            band_edges[idx],
+            band_edges[idx + 1],
+            color=band_colors[idx],
+            alpha=0.7,
+            zorder=0,
+        )
+
+    # Ground-surface reference line at 0 m
+    ax.axhline(0.0, color="#334155", linewidth=2.0, zorder=2)
+    ax.text(
+        8,
+        -0.03,
+        "Ground Surface (0 m)",
+        fontsize=8,
+        color="#334155",
+        va="bottom",
+    )
+    ax.grid(True, linestyle="--", alpha=0.35, zorder=1)
+
+    if not detections:
+        ax.text(
+            0.5,
+            0.5,
+            "No utilities detected in this scan.",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+            fontsize=11,
+            color="#555555",
+            zorder=4,
+        )
+    else:
+        for det in detections:
+            ax_x = det.get("apex_x")
+            depth_m = det.get("estimated_depth_m")
+            if ax_x is None or depth_m is None:
+                continue
+
+            class_name = det.get("class_name", "unknown")
+            color = CLASS_PLOT_COLORS.get(class_name, "#7f7f7f")
+            x1 = det.get("x1")
+            x2 = det.get("x2")
+            box_width = abs(float(x2) - float(x1)) if x1 is not None and x2 is not None else 40.0
+            marker_size = max(70.0, min(650.0, box_width * 2.2))
+
+            ax.scatter(
+                float(ax_x),
+                float(depth_m),
+                s=marker_size,
+                color=color,
+                edgecolors="#0F172A",
+                linewidths=0.9,
+                alpha=0.9,
+                zorder=3,
+            )
+            ax.annotate(
+                f"{class_name}\n{float(depth_m):.2f} m",
+                (float(ax_x), float(depth_m)),
+                textcoords="offset points",
+                xytext=(10, -4),
+                fontsize=8,
+                color="#0F172A",
+                zorder=4,
+            )
+
+    legend_handles = [
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            color="w",
+            label=cls_name.replace("_", " ").title(),
+            markerfacecolor=color,
+            markeredgecolor="#0F172A",
+            markersize=8,
+        )
+        for cls_name, color in CLASS_PLOT_COLORS.items()
+    ]
+    ax.legend(handles=legend_handles, title="Utility Class", loc="lower right")
+
+    fig.tight_layout()
+    return fig
+
+
 if __name__ == "__main__":
     sample_detections = [
         {
@@ -217,3 +329,13 @@ if __name__ == "__main__":
     plt.close(fig_full)
     plt.close(fig_empty)
     print("\nGenerated scan-based utility map figures for sample and empty detections.")
+
+    out_path = Path("data/sample_images/cross_section_test.png")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig_cs = plot_cross_section(sample_detections, image_width=640, max_depth_m=3.0)
+    fig_cs.savefig(out_path, dpi=150)
+    plt.close(fig_cs)
+
+    fig_cs_empty = plot_cross_section([], image_width=640, max_depth_m=3.0)
+    plt.close(fig_cs_empty)
+    print(f"Saved cross-section test plot to {out_path}")
