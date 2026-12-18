@@ -1,0 +1,13 @@
+scan_index,route_id,class,apex_x,apex_y
+0,route_1,communication_cable,390,253
+0,route_2,water_pipe,140,283
+1,route_1,communication_cable,394,254
+1,route_2,water_pipe,146,288
+2,route_1,communication_cable,399,257
+2,route_2,water_pipe,149,290
+3,route_1,communication_cable,404,259
+3,route_2,water_pipe,154,295
+4,route_1,communication_cable,411,263
+4,route_2,water_pipe,157,297
+5,route_1,communication_cable,417,265
+5,route_2,water_pipe,161,302

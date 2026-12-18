@@ -19,13 +19,16 @@ from modules.depth import (
 )
 from modules.detect import CLASS_NAMES, detect, draw_detections, load_model
 from modules.mapping import (
+    CLASS_PLOT_COLORS,
     build_utility_map,
     get_map_summary,
     plot_cross_section,
     plot_utility_map,
 )
 from modules.preprocess import preprocess
+from modules.routes import link_routes
 from modules.safety import add_risk_assessments, generate_safety_warnings
+from modules.survey import evaluate_routes, process_survey
 
 st.set_page_config(
     page_title="GPR Underground Infrastructure Monitor",
@@ -346,6 +349,225 @@ def _render_history_section(history: list[dict], warning_depth_m: float) -> None
         )
 
 
+def _plot_topdown_routes(routes: list[dict]):
+    """Plot top-down scan-based route lines (along_m vs across_m)."""
+    fig, ax = plt.subplots(figsize=(7.5, 4.5))
+    ax.set_title("Top-Down Route Map (Scan Coordinates)")
+    ax.set_xlabel("Along Survey (m)")
+    ax.set_ylabel("Across Scan (m)")
+    ax.grid(True, linestyle="--", alpha=0.35)
+
+    if not routes:
+        ax.text(
+            0.5,
+            0.5,
+            "No routes linked.",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+            color="#555555",
+        )
+        fig.tight_layout()
+        return fig
+
+    for route in routes:
+        pts = route.get("points", [])
+        if not pts:
+            continue
+        cls_name = route.get("class_name", "unknown")
+        color = CLASS_PLOT_COLORS.get(cls_name, "#7f7f7f")
+        xs = [p["along_m"] for p in pts]
+        ys = [p["across_m"] for p in pts]
+        mean_depth = sum(p["depth_m"] for p in pts) / len(pts)
+
+        ax.plot(
+            xs,
+            ys,
+            marker="o",
+            linewidth=2.2,
+            markersize=6,
+            color=color,
+            label=f"{route['route_id']} ({cls_name})",
+        )
+        ax.annotate(
+            f"{route['route_id']} ({mean_depth:.2f} m)",
+            (xs[-1], ys[-1]),
+            textcoords="offset points",
+            xytext=(6, 4),
+            fontsize=8,
+            color=color,
+        )
+
+    ax.legend(title="Linked Routes", loc="best", fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def _plot_3d_routes(routes: list[dict]):
+    """Plot 3D scan-based routes (along_m, across_m, depth_m inverted)."""
+    fig = plt.figure(figsize=(7.5, 4.8))
+    ax = fig.add_subplot(111, projection="3d")
+    ax.set_title("3D Subsurface Route View (Scan-Based)")
+    ax.set_xlabel("Along (m)")
+    ax.set_ylabel("Across (m)")
+    ax.set_zlabel("Depth (m)")
+    ax.invert_zaxis()
+
+    for route in routes:
+        pts = route.get("points", [])
+        if not pts:
+            continue
+        cls_name = route.get("class_name", "unknown")
+        color = CLASS_PLOT_COLORS.get(cls_name, "#7f7f7f")
+        xs = [p["along_m"] for p in pts]
+        ys = [p["across_m"] for p in pts]
+        zs = [p["depth_m"] for p in pts]
+        ax.plot(
+            xs,
+            ys,
+            zs,
+            marker="o",
+            linewidth=2.2,
+            markersize=5,
+            color=color,
+            label=f"{route['route_id']} ({cls_name})",
+        )
+
+    if routes:
+        ax.legend(loc="best", fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def _render_survey_mapping_view(
+    model_path: str, conf_threshold: float, max_depth_m: float
+) -> None:
+    """Render the Survey Mapping view for multi-scan route linking and evaluation."""
+    st.divider()
+    _render_section_heading(
+        "Survey Mapping & Route Linking",
+        "Process parallel GPR B-scans in data/survey, link utility routes across scans, and inspect simulated evaluation metrics.",
+    )
+
+    c_space, c_px, c_btn = st.columns([1, 1, 1.3])
+    with c_space:
+        survey_spacing_m = st.number_input(
+            "Scan spacing (m)", min_value=0.1, max_value=20.0, value=1.0, step=0.5
+        )
+    with c_px:
+        survey_px_per_m = st.number_input(
+            "Pixels per metre (px/m)", min_value=1.0, max_value=500.0, value=64.0, step=4.0
+        )
+    with c_btn:
+        st.markdown("<div style='height: 1.7rem;'></div>", unsafe_allow_html=True)
+        run_clicked = st.button(
+            "Run survey on data/survey", type="primary", use_container_width=True
+        )
+
+    if run_clicked:
+        try:
+            with st.status("Running survey pipeline on data/survey...", expanded=True) as status:
+                st.write("Loading YOLO model and scanning survey_scan_*.png files...")
+                scan_detections, routes = process_survey(
+                    folder="data/survey",
+                    model_path=model_path,
+                    conf=conf_threshold,
+                    max_depth_m=max_depth_m,
+                    scan_spacing_m=survey_spacing_m,
+                )
+                if survey_px_per_m != 64.0:
+                    st.write("Applying user-supplied px/m scale to route coordinates...")
+                    routes = link_routes(
+                        scan_detections,
+                        scan_spacing_m=survey_spacing_m,
+                        px_per_m=survey_px_per_m,
+                    )
+
+                metrics = None
+                if Path("data/survey/truth.csv").exists():
+                    st.write("Evaluating predicted routes against data/survey/truth.csv...")
+                    metrics = evaluate_routes(
+                        routes,
+                        truth_csv="data/survey/truth.csv",
+                        px_per_m=survey_px_per_m,
+                    )
+                status.update(label="Survey processing complete.", state="complete")
+
+            st.session_state["survey_result"] = {
+                "scan_count": len(scan_detections),
+                "routes": routes,
+                "metrics": metrics,
+            }
+        except FileNotFoundError as exc:
+            st.error(
+                f"Required survey folder or model file missing: {exc}. "
+                "Ensure `data/survey/survey_scan_*.png` and the YOLO model weights exist."
+            )
+            return
+        except Exception as exc:
+            st.error(f"Survey processing failed: {exc}")
+            return
+
+    result = st.session_state.get("survey_result")
+    if not result:
+        st.info("Click **Run survey on data/survey** to process parallel scans and link routes.")
+        return
+
+    routes = result["routes"]
+    metrics = result["metrics"]
+
+    # 1. Metric cards
+    m_cols = st.columns(4)
+    m_cols[0].metric("Scans", result["scan_count"])
+    m_cols[1].metric("Routes Found", len(routes))
+    m_cols[2].metric(
+        "Detection Recall",
+        f"{metrics['detection_recall']:.2%}" if metrics else "N/A",
+    )
+    m_cols[3].metric(
+        "Route Purity",
+        f"{metrics['route_purity']:.2%}" if metrics else "N/A",
+    )
+
+    # 2 & 3. Top-down and 3D route plots
+    col_2d, col_3d = st.columns(2)
+    with col_2d:
+        with st.container(border=True):
+            fig_2d = _plot_topdown_routes(routes)
+            st.pyplot(fig_2d, use_container_width=True)
+            plt.close(fig_2d)
+    with col_3d:
+        with st.container(border=True):
+            fig_3d = _plot_3d_routes(routes)
+            st.pyplot(fig_3d, use_container_width=True)
+            plt.close(fig_3d)
+
+    # 4. Routes table
+    if routes:
+        route_rows = []
+        for r in routes:
+            pts = r.get("points", [])
+            mean_depth = (
+                round(sum(p["depth_m"] for p in pts) / len(pts), 3) if pts else 0.0
+            )
+            route_rows.append(
+                {
+                    "Route ID": r["route_id"],
+                    "Utility Class": r["class_name"],
+                    "Length (m)": r["length_m"],
+                    "Mean Depth (m)": mean_depth,
+                    "Mean Confidence": r["mean_confidence"],
+                }
+            )
+        st.dataframe(pd.DataFrame(route_rows), use_container_width=True, hide_index=True)
+    else:
+        st.info("No routes were linked across the survey scans.")
+
+    st.caption(
+        "Scan-based routes from simulated survey data. Spacing and scale are user-supplied assumptions, not GPS."
+    )
+
+
 def main() -> None:
     """Render the GPR B-scan upload, detection, mapping, and safety dashboard."""
     if not st.session_state.get("launched"):
@@ -367,7 +589,12 @@ def main() -> None:
 
         nav_view = st.radio(
             "Navigation",
-            options=["Full Dashboard", "Scan Analysis", "Detection History"],
+            options=[
+                "Full Dashboard",
+                "Scan Analysis",
+                "Survey Mapping",
+                "Detection History",
+            ],
             index=0,
         )
 
@@ -637,6 +864,13 @@ def main() -> None:
                     st.info("No detections available for risk assessment.")
 
                 st.caption("Illustrative risk estimate, not certified excavation-safety guidance.")
+
+    if nav_view == "Survey Mapping":
+        _render_survey_mapping_view(
+            model_path=model_path,
+            conf_threshold=conf_threshold,
+            max_depth_m=max_depth_m,
+        )
 
     if nav_view in ("Full Dashboard", "Detection History"):
         st.divider()
