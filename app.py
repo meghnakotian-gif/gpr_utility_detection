@@ -1,5 +1,6 @@
 """Streamlit dashboard for AI-based GPR underground utility detection and safety."""
 
+import base64
 from datetime import datetime
 import io
 from pathlib import Path
@@ -37,109 +38,394 @@ st.set_page_config(
 )
 
 
+def _get_display_font_css() -> str:
+    """Load local Fast And Loose font if present, else fallback to Google Fonts Bebas Neue."""
+    font_dir = Path("assets/fonts")
+    if font_dir.is_dir():
+        mime_map = {
+            ".woff2": ("font/woff2", "woff2"),
+            ".woff": ("font/woff", "woff"),
+            ".ttf": ("font/ttf", "truetype"),
+            ".otf": ("font/otf", "opentype"),
+        }
+        for ext, (mime, fmt) in mime_map.items():
+            for candidate in sorted(font_dir.glob(f"*{ext}")):
+                if "fast" in candidate.stem.lower() or "loose" in candidate.stem.lower():
+                    encoded = base64.b64encode(candidate.read_bytes()).decode("ascii")
+                    return (
+                        f"@font-face {{ font-family: 'Fast And Loose'; "
+                        f"src: url('data:{mime};base64,{encoded}') format('{fmt}'); "
+                        f"font-display: swap; }}\n"
+                        f".hero-title, .section-header {{ "
+                        f"font-family: 'Fast And Loose', sans-serif !important; }}"
+                    )
+
+    return (
+        "@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');\n"
+        ".hero-title, .section-header { "
+        "font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif !important; "
+        "font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }"
+    )
+
+
+def _style_dark_figure(fig) -> None:
+    """Apply dark control-room styling to a Matplotlib figure without altering data."""
+    fig.patch.set_facecolor("#0E1116")
+    for ax in fig.get_axes():
+        ax.set_facecolor("#161B22")
+        ax.title.set_color("#F3F4F6")
+        ax.xaxis.label.set_color("#D1D5DB")
+        ax.yaxis.label.set_color("#D1D5DB")
+        ax.tick_params(colors="#9CA3AF")
+        if hasattr(ax, "zaxis"):
+            ax.zaxis.label.set_color("#D1D5DB")
+            for pane in (ax.xaxis.pane, ax.yaxis.pane, ax.zaxis.pane):
+                pane.set_facecolor((0.086, 0.106, 0.133, 1.0))
+                pane.set_edgecolor("#2B3340")
+        for spine in ax.spines.values():
+            spine.set_color("#2B3340")
+        for txt in ax.texts:
+            if txt.get_color() in ("#0F172A", "#334155", "#555555", "black", "#000000"):
+                txt.set_color("#E5E7EB")
+        legend = ax.get_legend()
+        if legend is not None:
+            frame = legend.get_frame()
+            frame.set_facecolor("#0E1116")
+            frame.set_edgecolor("#2B3340")
+            if legend.get_title() is not None:
+                legend.get_title().set_color("#FF6A00")
+            for text in legend.get_texts():
+                text.set_color("#E5E7EB")
+
+
 def _apply_custom_theme() -> None:
-    """Apply a clean navy, white, and subtle blue engineering UI theme."""
+    """Apply dark industrial subsurface control-room UI theme."""
+    display_font_css = _get_display_font_css()
     st.markdown(
         """
         <style>
-        /* Main canvas background */
-        .stApp {
-            background-color: #F4F7FB;
-            color: #0F2342;
+        __DISPLAY_FONT_CSS__
+        /* Base typography */
+        html, body, .stApp {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #0E1116;
+            color: #F3F4F6;
         }
-        /* Sidebar styling */
+        header[data-testid="stHeader"] {
+            background-color: #0E1116;
+        }
+        .block-container {
+            padding-top: 1.5rem;
+            padding-bottom: 2.5rem;
+        }
+
+        /* Animations */
+        @keyframes radarSweep {
+            0% { transform: translateX(-20%); opacity: 0.15; }
+            50% { opacity: 0.75; }
+            100% { transform: translateX(120%); opacity: 0.15; }
+        }
+        @keyframes fadeUp {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes ledBlink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.28; }
+        }
+
+        /* Sidebar styling & orange active nav */
         section[data-testid="stSidebar"] {
-            background-color: #0B1F3A;
-            border-right: 1px solid #1B365D;
+            background-color: #11161E;
+            border-right: 1px solid #262E3B;
         }
         section[data-testid="stSidebar"] * {
-            color: #E8F0FA;
+            color: #E5E7EB;
+        }
+        section[data-testid="stSidebar"] h3,
+        section[data-testid="stSidebar"] h4,
+        section[data-testid="stSidebar"] label p {
+            font-size: 0.74rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: #9CA3AF;
+            font-weight: 700;
+        }
+        section[data-testid="stSidebar"] div[role="radiogroup"] label {
+            background-color: #161B22;
+            border: 1px solid #262E3B;
+            border-radius: 4px;
+            padding: 0.42rem 0.65rem;
+            margin-bottom: 0.3rem;
+            transition: border-color 0.2s ease, background-color 0.2s ease;
+        }
+        section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {
+            background-color: rgba(255, 106, 0, 0.16);
+            border-color: #FF6A00;
+        }
+        section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) p {
+            color: #FF6A00 !important;
+            font-weight: 700;
         }
         section[data-testid="stSidebar"] input,
-        section[data-testid="stSidebar"] .stTextInput input {
-            background-color: #132D54;
-            color: #FFFFFF;
-            border: 1px solid #2A4B7C;
+        section[data-testid="stSidebar"] .stTextInput input,
+        section[data-testid="stSidebar"] .stNumberInput input,
+        section[data-testid="stSidebar"] div[data-baseweb="select"] > div {
+            background-color: #161B22 !important;
+            color: #F9FAFB !important;
+            border: 1px solid #303A4A !important;
         }
-        /* Hero header banner */
-        .hero-banner {
-            background: linear-gradient(135deg, #0B1F3A 0%, #153B6E 100%);
-            padding: 1.5rem 1.8rem;
-            border-radius: 10px;
+
+        /* Technical containers, uploader, dataframes */
+        div[data-testid="stVerticalBlockBorderWrapper"] {
+            background-color: #161B22;
+            border: 1px solid #2B3340 !important;
+            border-radius: 4px !important;
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
+        }
+        div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+            border-color: rgba(255, 106, 0, 0.45) !important;
+            box-shadow: 0 0 18px rgba(255, 106, 0, 0.1);
+        }
+        div[data-testid="stFileUploader"] section {
+            background-color: #161B22;
+            border: 1px dashed #3B4658;
+            border-radius: 4px;
+            color: #E5E7EB;
+        }
+        div[data-testid="stDataFrame"],
+        div[data-testid="stDataFrame"] * {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.84rem;
+        }
+
+        /* Buttons */
+        div[data-testid="stButton"] > button[kind="primary"] {
+            background-color: #FF6A00;
+            border: 1px solid #FF8533;
+            color: #0E1116;
+            font-weight: 800;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            border-radius: 4px;
+        }
+        div[data-testid="stButton"] > button[kind="primary"]:hover {
+            background-color: #E05D00;
+            border-color: #FF6A00;
             color: #FFFFFF;
-            margin-bottom: 1.25rem;
-            border-left: 5px solid #3B82F6;
+        }
+        div[data-testid="stButton"] > button[kind="secondary"],
+        div[data-testid="stDownloadButton"] > button {
+            background-color: #161B22;
+            border: 1px solid #323C4D;
+            color: #F3F4F6;
+            font-weight: 600;
+            border-radius: 4px;
+        }
+        div[data-testid="stDownloadButton"] > button:hover {
+            border-color: #FF6A00;
+            color: #FF6A00;
+        }
+
+        /* Tabs */
+        button[data-baseweb="tab"] {
+            color: #9CA3AF !important;
+            font-weight: 700;
+            text-transform: uppercase;
+            font-size: 0.8rem;
+            letter-spacing: 0.06em;
+        }
+        button[data-baseweb="tab"][aria-selected="true"] {
+            color: #FF6A00 !important;
+            border-bottom-color: #FF6A00 !important;
+        }
+        hr {
+            border-color: #262E3B !important;
+        }
+
+        /* Thin yellow-and-black hazard stripe divider (hero + safety only) */
+        .hazard-strip {
+            height: 5px;
+            width: 100%;
+            background: repeating-linear-gradient(
+                -45deg,
+                #FACC15 0px,
+                #FACC15 9px,
+                #111317 9px,
+                #111317 18px
+            );
+            margin: 0.35rem 0 1.1rem 0;
+            border-radius: 2px;
+        }
+
+        /* Hero banner with faint grid/scanlines & animated radar sweep */
+        .hero-banner {
+            position: relative;
+            overflow: hidden;
+            background-color: #131820;
+            background-image:
+                linear-gradient(rgba(255, 106, 0, 0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 106, 0, 0.05) 1px, transparent 1px),
+                repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 1px, transparent 1px, transparent 4px);
+            background-size: 28px 28px, 28px 28px, 100% 4px;
+            padding: 1.55rem 1.85rem;
+            border: 1px solid #2B3340;
+            border-left: 5px solid #FF6A00;
+            border-radius: 4px;
+            color: #F9FAFB;
+        }
+        .hero-sweep {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 22%;
+            background: linear-gradient(90deg, rgba(255, 106, 0, 0) 0%, rgba(255, 106, 0, 0.16) 50%, rgba(255, 106, 0, 0) 100%);
+            border-right: 1px solid rgba(255, 106, 0, 0.35);
+            pointer-events: none;
+            animation: radarSweep 5.5s linear infinite;
+        }
+        .hero-content {
+            position: relative;
+            z-index: 1;
+        }
+        .hero-kicker {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: #FF6A00;
+            margin-bottom: 0.3rem;
         }
         .hero-title {
-            font-size: 1.65rem;
-            font-weight: 700;
-            margin: 0 0 0.35rem 0;
-            letter-spacing: -0.01em;
+            font-size: 2.1rem;
+            line-height: 1.08;
+            margin: 0 0 0.4rem 0;
             color: #FFFFFF;
         }
         .hero-subtitle {
-            font-size: 0.95rem;
+            font-size: 0.92rem;
             margin: 0;
-            color: #CFE0F5;
-            line-height: 1.45;
+            color: #9CA3AF;
+            line-height: 1.48;
+            max-width: 820px;
         }
+
         /* Section headers */
         .section-header {
-            font-size: 1.15rem;
-            font-weight: 650;
-            color: #0B1F3A;
-            margin-top: 0.5rem;
+            font-size: 1.4rem;
+            color: #F9FAFB;
+            border-left: 3px solid #FF6A00;
+            padding-left: 0.65rem;
+            margin-top: 0.4rem;
             margin-bottom: 0.15rem;
         }
         .section-desc {
-            font-size: 0.88rem;
-            color: #4A607A;
+            font-size: 0.86rem;
+            color: #9CA3AF;
             margin-bottom: 0.85rem;
         }
-        /* Consistent metric cards */
+
+        /* Corner-bracket metric cards */
         div[data-testid="stMetric"] {
-            background-color: #FFFFFF;
-            border: 1px solid #D6E2F0;
-            border-top: 3px solid #1D63DC;
-            border-radius: 8px;
-            padding: 0.85rem 1rem;
-            box-shadow: 0 1px 2px rgba(11, 31, 58, 0.04);
+            background-color: #161B22;
+            background-image:
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00),
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00),
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00),
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00);
+            background-repeat: no-repeat;
+            background-size: 10px 2px, 2px 10px, 10px 2px, 2px 10px, 10px 2px, 2px 10px, 10px 2px, 2px 10px;
+            background-position: top left, top left, top right, top right, bottom left, bottom left, bottom right, bottom right;
+            border: 1px solid #2B3340;
+            border-radius: 4px;
+            padding: 0.9rem 1rem;
+            animation: fadeUp 0.45s ease both;
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
+        }
+        div[data-testid="stMetric"]:hover {
+            border-color: #FF6A00;
+            box-shadow: 0 0 18px rgba(255, 106, 0, 0.18);
         }
         div[data-testid="stMetricLabel"] {
-            color: #4A607A;
-            font-size: 0.82rem;
-            font-weight: 600;
+            color: #9CA3AF;
+            font-size: 0.74rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
         }
         div[data-testid="stMetricValue"] {
-            color: #0B1F3A;
-            font-size: 1.55rem;
+            font-family: 'JetBrains Mono', monospace;
+            color: #FFFFFF;
+            font-size: 1.5rem;
             font-weight: 700;
         }
-        /* Status pills */
+
+        /* Overview status cards with corner brackets & blinking LED */
         .status-card {
-            background-color: #FFFFFF;
-            border: 1px solid #D6E2F0;
-            border-radius: 8px;
-            padding: 0.75rem 1rem;
+            background-color: #161B22;
+            background-image:
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00),
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00);
+            background-repeat: no-repeat;
+            background-size: 8px 2px, 2px 8px, 8px 2px, 2px 8px;
+            background-position: top left, top left, bottom right, bottom right;
+            border: 1px solid #2B3340;
+            border-radius: 4px;
+            padding: 0.8rem 1rem;
             margin-bottom: 0.5rem;
+            animation: fadeUp 0.45s ease both;
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
+        }
+        .status-card:hover {
+            border-color: #FF6A00;
+            box-shadow: 0 0 16px rgba(255, 106, 0, 0.16);
         }
         .status-label {
-            font-size: 0.75rem;
+            font-size: 0.71rem;
             text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: #5A718B;
-            font-weight: 600;
-            margin-bottom: 0.2rem;
+            letter-spacing: 0.08em;
+            color: #9CA3AF;
+            font-weight: 700;
+            margin-bottom: 0.3rem;
         }
         .status-value {
-            font-size: 0.98rem;
-            font-weight: 650;
-            color: #0B1F3A;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: #F3F4F6;
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
         }
-        .status-ok { color: #157347; }
-        .status-warn { color: #B45309; }
+        .led-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            animation: ledBlink 1.6s ease-in-out infinite;
+        }
+        .led-green { background-color: #22C55E; box-shadow: 0 0 6px #22C55E; }
+        .led-amber { background-color: #FACC15; box-shadow: 0 0 6px #FACC15; }
+        .led-red { background-color: #EF4444; box-shadow: 0 0 6px #EF4444; }
+        .status-ok { color: #22C55E; }
+        .status-warn { color: #FACC15; }
+
+        @media (max-width: 900px) {
+            .hero-title { font-size: 1.6rem; }
+            .section-header { font-size: 1.2rem; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .hero-sweep,
+            .led-dot,
+            div[data-testid="stMetric"],
+            .status-card {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
         </style>
-        """,
+        """.replace("__DISPLAY_FONT_CSS__", display_font_css),
         unsafe_allow_html=True,
     )
 
@@ -241,12 +527,17 @@ def _render_overview_status(
     st.markdown(
         """
         <div class="hero-banner">
-            <div class="hero-title">Underground Infrastructure Monitoring &amp; GPR Analysis</div>
-            <p class="hero-subtitle">
-                AI-assisted Ground Penetrating Radar (GPR) B-scan inspection for utility detection,
-                pixel-based depth estimation, scan mapping, and illustrative excavation safety alerts.
-            </p>
+            <div class="hero-sweep"></div>
+            <div class="hero-content">
+                <div class="hero-kicker">Subsurface Control Room // GPR Diagnostics</div>
+                <div class="hero-title">Underground Infrastructure Monitoring &amp; GPR Analysis</div>
+                <p class="hero-subtitle">
+                    AI-assisted Ground Penetrating Radar (GPR) B-scan inspection for utility detection,
+                    pixel-based and permittivity-calibrated depth estimation, scan mapping, and illustrative safety alerts.
+                </p>
+            </div>
         </div>
+        <div class="hazard-strip"></div>
         """,
         unsafe_allow_html=True,
     )
@@ -257,9 +548,9 @@ def _render_overview_status(
     )
     model_ready = Path(model_path).exists()
     model_status_html = (
-        '<span class="status-ok">Model Weights Ready</span>'
+        '<span class="led-dot led-green"></span><span class="status-ok">ONLINE // READY</span>'
         if model_ready
-        else '<span class="status-warn">Weights Not Found</span>'
+        else '<span class="led-dot led-amber"></span><span class="status-warn">WEIGHTS MISSING</span>'
     )
 
     s_cols = st.columns(4)
@@ -272,7 +563,7 @@ def _render_overview_status(
     with s_cols[1]:
         st.markdown(
             f'<div class="status-card"><div class="status-label">SQLite Database</div>'
-            f'<div class="status-value">{history_count} Stored Record(s)</div></div>',
+            f'<div class="status-value"><span class="led-dot led-green"></span>{history_count} Record(s)</div></div>',
             unsafe_allow_html=True,
         )
     soil_label = soil_type.replace("_", " ").title()
@@ -284,13 +575,13 @@ def _render_overview_status(
     with s_cols[2]:
         st.markdown(
             f'<div class="status-card"><div class="status-label">Depth Method</div>'
-            f'<div class="status-value">{depth_summary}</div></div>',
+            f'<div class="status-value"><span class="led-dot led-amber"></span>{depth_summary}</div></div>',
             unsafe_allow_html=True,
         )
     with s_cols[3]:
         st.markdown(
             f'<div class="status-card"><div class="status-label">Safety Threshold</div>'
-            f'<div class="status-value">&le; {warning_depth_m:.2f} m</div></div>',
+            f'<div class="status-value"><span class="led-dot led-red"></span>&le; {warning_depth_m:.2f} m</div></div>',
             unsafe_allow_html=True,
         )
 
@@ -534,11 +825,13 @@ def _render_survey_mapping_view(
     with col_2d:
         with st.container(border=True):
             fig_2d = _plot_topdown_routes(routes)
+            _style_dark_figure(fig_2d)
             st.pyplot(fig_2d, use_container_width=True)
             plt.close(fig_2d)
     with col_3d:
         with st.container(border=True):
             fig_3d = _plot_3d_routes(routes)
+            _style_dark_figure(fig_3d)
             st.pyplot(fig_3d, use_container_width=True)
             plt.close(fig_3d)
 
@@ -783,6 +1076,7 @@ def main() -> None:
                     tab_scan, tab_cross = st.tabs(["Scan Plot", "Cross-Section"])
                     with tab_scan:
                         fig = plot_utility_map(detections)
+                        _style_dark_figure(fig)
                         st.pyplot(fig, use_container_width=True)
                         plt.close(fig)
                     with tab_cross:
@@ -791,11 +1085,13 @@ def main() -> None:
                             image_width=cleaned_img.shape[1],
                             max_depth_m=max_depth_m,
                         )
+                        _style_dark_figure(fig_cs)
                         st.pyplot(fig_cs, use_container_width=True)
                         plt.close(fig_cs)
 
                 # Section 6: Depth Estimation & Safety Warnings
                 st.divider()
+                st.markdown('<div class="hazard-strip"></div>', unsafe_allow_html=True)
                 _render_section_heading(
                     "6. Depth Estimation & Safety Warnings",
                     f"Approximate pixel-based depth scale (0.0–{max_depth_m:.1f} m) and illustrative shallow-utility alerts (≤ {warning_depth_m:.2f} m).",

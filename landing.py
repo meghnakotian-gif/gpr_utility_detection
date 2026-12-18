@@ -1,20 +1,58 @@
 """Landing page for the GPR Underground Utility Detection & Safety application."""
 
+import base64
+from pathlib import Path
 import streamlit as st
 
 
+def _get_display_font_css() -> str:
+    """Load local Fast And Loose font if present, else fallback to Google Fonts Bebas Neue."""
+    font_dir = Path("assets/fonts")
+    if font_dir.is_dir():
+        mime_map = {
+            ".woff2": ("font/woff2", "woff2"),
+            ".woff": ("font/woff", "woff"),
+            ".ttf": ("font/ttf", "truetype"),
+            ".otf": ("font/otf", "opentype"),
+        }
+        for ext, (mime, fmt) in mime_map.items():
+            for candidate in sorted(font_dir.glob(f"*{ext}")):
+                if "fast" in candidate.stem.lower() or "loose" in candidate.stem.lower():
+                    encoded = base64.b64encode(candidate.read_bytes()).decode("ascii")
+                    return (
+                        f"@font-face {{ font-family: 'Fast And Loose'; "
+                        f"src: url('data:{mime};base64,{encoded}') format('{fmt}'); "
+                        f"font-display: swap; }}\n"
+                        f".lp-title, .lp-section-title {{ "
+                        f"font-family: 'Fast And Loose', sans-serif !important; }}"
+                    )
+
+    return (
+        "@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');\n"
+        ".lp-title, .lp-section-title { "
+        "font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif !important; "
+        "font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }"
+    )
+
+
 def _inject_landing_styles() -> None:
-    """Inject navy/white/blue landing page CSS with reduced-motion support."""
+    """Inject dark industrial subsurface control-room landing CSS."""
+    display_font_css = _get_display_font_css()
     st.markdown(
         """
         <style>
+        __DISPLAY_FONT_CSS__
         /* Hide sidebar on the landing page for a clean full-width layout */
         section[data-testid="stSidebar"] {
             display: none;
         }
-        .stApp {
-            background-color: #F4F7FB;
-            color: #0F2342;
+        html, body, .stApp {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #0E1116;
+            color: #F3F4F6;
+        }
+        header[data-testid="stHeader"] {
+            background-color: #0E1116;
         }
         .block-container {
             max-width: 1180px;
@@ -24,9 +62,9 @@ def _inject_landing_styles() -> None:
 
         /* Animations */
         @keyframes radarSweep {
-            0% { transform: translateX(-15%); opacity: 0.25; }
-            50% { opacity: 0.65; }
-            100% { transform: translateX(115%); opacity: 0.25; }
+            0% { transform: translateX(-20%); opacity: 0.15; }
+            50% { opacity: 0.75; }
+            100% { transform: translateX(120%); opacity: 0.15; }
         }
         @keyframes fadeUp {
             from { opacity: 0; transform: translateY(12px); }
@@ -34,20 +72,43 @@ def _inject_landing_styles() -> None:
         }
         @keyframes pulseStroke {
             0%, 100% { stroke-opacity: 0.35; }
-            50% { stroke-opacity: 0.85; }
+            50% { stroke-opacity: 0.9; }
+        }
+        @keyframes ledBlink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.28; }
         }
 
-        /* Hero section */
+        /* Hero section with faint grid/scanlines & animated radar sweep */
+        .lp-hazard-under {
+            height: 5px;
+            width: 100%;
+            background: repeating-linear-gradient(
+                -45deg,
+                #FACC15 0px,
+                #FACC15 9px,
+                #111317 9px,
+                #111317 18px
+            );
+            border-radius: 2px;
+            margin-bottom: 1.4rem;
+        }
         .lp-hero {
             position: relative;
             overflow: hidden;
-            background: linear-gradient(135deg, #08172E 0%, #0B1F3A 50%, #153B6E 100%);
-            border-radius: 14px;
-            padding: 3.2rem 2.6rem 2.8rem 2.6rem;
+            background-color: #131820;
+            background-image:
+                linear-gradient(rgba(255, 106, 0, 0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 106, 0, 0.05) 1px, transparent 1px),
+                repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 1px, transparent 1px, transparent 4px);
+            background-size: 28px 28px, 28px 28px, 100% 4px;
+            border-radius: 4px;
+            padding: 3rem 2.6rem 2.6rem 2.6rem;
             color: #FFFFFF;
-            border: 1px solid #1E447A;
-            box-shadow: 0 12px 32px rgba(11, 31, 58, 0.16);
-            margin-bottom: 1.5rem;
+            border: 1px solid #2B3340;
+            border-left: 5px solid #FF6A00;
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+            margin-bottom: 0.45rem;
         }
         .lp-hero-bg {
             position: absolute;
@@ -59,14 +120,15 @@ def _inject_landing_styles() -> None:
             position: absolute;
             top: 0;
             bottom: 0;
-            width: 18%;
+            width: 20%;
             background: linear-gradient(
                 90deg,
-                rgba(59, 130, 246, 0) 0%,
-                rgba(59, 130, 246, 0.18) 50%,
-                rgba(59, 130, 246, 0) 100%
+                rgba(255, 106, 0, 0) 0%,
+                rgba(255, 106, 0, 0.18) 50%,
+                rgba(255, 106, 0, 0) 100%
             );
-            animation: radarSweep 6s linear infinite;
+            border-right: 1px solid rgba(255, 106, 0, 0.38);
+            animation: radarSweep 5.5s linear infinite;
         }
         .lp-hyperbola-svg {
             position: absolute;
@@ -74,7 +136,7 @@ def _inject_landing_styles() -> None:
             bottom: -10px;
             width: 520px;
             height: 220px;
-            opacity: 0.55;
+            opacity: 0.6;
         }
         .lp-hyperbola-path {
             animation: pulseStroke 4s ease-in-out infinite;
@@ -85,64 +147,77 @@ def _inject_landing_styles() -> None:
             max-width: 780px;
         }
         .lp-badge {
-            display: inline-block;
-            font-size: 0.75rem;
-            font-weight: 600;
-            letter-spacing: 0.08em;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.09em;
             text-transform: uppercase;
-            color: #93C5FD;
-            background: rgba(29, 99, 220, 0.22);
-            border: 1px solid rgba(147, 197, 253, 0.32);
+            color: #FACC15;
+            background: rgba(255, 106, 0, 0.14);
+            border: 1px solid rgba(255, 106, 0, 0.45);
             padding: 0.3rem 0.75rem;
-            border-radius: 999px;
+            border-radius: 4px;
             margin-bottom: 1rem;
         }
+        .lp-led {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #22C55E;
+            box-shadow: 0 0 6px #22C55E;
+            animation: ledBlink 1.6s ease-in-out infinite;
+        }
         .lp-title {
-            font-size: 2.15rem;
-            font-weight: 750;
-            line-height: 1.2;
+            font-size: 2.55rem;
+            line-height: 1.06;
             margin: 0 0 0.8rem 0;
             color: #FFFFFF;
-            letter-spacing: -0.02em;
         }
         .lp-tagline {
-            font-size: 1.05rem;
+            font-size: 1rem;
             line-height: 1.55;
-            color: #D5E4F7;
+            color: #B4BDCB;
             margin: 0;
         }
 
         /* Primary CTA button styling */
         div[data-testid="stButton"] > button[kind="primary"] {
-            background-color: #1D63DC;
-            border: 1px solid #3B82F6;
-            color: #FFFFFF;
-            font-size: 1.05rem;
-            font-weight: 650;
+            background-color: #FF6A00;
+            border: 1px solid #FF8533;
+            color: #0E1116;
+            font-size: 0.96rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
             padding: 0.75rem 1.8rem;
-            border-radius: 8px;
-            box-shadow: 0 4px 14px rgba(29, 99, 220, 0.28);
+            border-radius: 4px;
+            box-shadow: 0 6px 18px rgba(255, 106, 0, 0.25);
             transition: background-color 0.2s ease, transform 0.2s ease;
         }
         div[data-testid="stButton"] > button[kind="primary"]:hover {
-            background-color: #1552BE;
+            background-color: #E05D00;
+            color: #FFFFFF;
             transform: translateY(-1px);
         }
 
         /* Section titles */
         .lp-section-title {
-            font-size: 1.25rem;
-            font-weight: 700;
-            color: #0B1F3A;
-            margin: 2rem 0 0.25rem 0;
+            font-size: 1.45rem;
+            color: #F9FAFB;
+            border-left: 3px solid #FF6A00;
+            padding-left: 0.65rem;
+            margin: 2rem 0 0.2rem 0;
         }
         .lp-section-sub {
-            font-size: 0.9rem;
-            color: #4A607A;
+            font-size: 0.88rem;
+            color: #9CA3AF;
             margin-bottom: 1rem;
         }
 
-        /* How it works 5-step cards */
+        /* Corner-bracket step cards with stagger & orange hover glow */
         .lp-steps-grid {
             display: grid;
             grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -150,38 +225,45 @@ def _inject_landing_styles() -> None:
             margin-bottom: 0.75rem;
         }
         .lp-step-card {
-            background: #FFFFFF;
-            border: 1px solid #D6E2F0;
-            border-top: 3px solid #1D63DC;
-            border-radius: 10px;
+            background-color: #161B22;
+            background-image:
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00),
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00);
+            background-repeat: no-repeat;
+            background-size: 9px 2px, 2px 9px, 9px 2px, 2px 9px;
+            background-position: top left, top left, bottom right, bottom right;
+            border: 1px solid #2B3340;
+            border-radius: 4px;
             padding: 1rem 0.95rem;
             animation: fadeUp 0.55s ease both;
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
         }
         .lp-step-card:hover {
             transform: translateY(-3px);
-            box-shadow: 0 8px 20px rgba(11, 31, 58, 0.08);
+            border-color: #FF6A00;
+            box-shadow: 0 0 18px rgba(255, 106, 0, 0.18);
         }
         .lp-step-card:nth-child(2) { animation-delay: 0.08s; }
         .lp-step-card:nth-child(3) { animation-delay: 0.16s; }
         .lp-step-card:nth-child(4) { animation-delay: 0.24s; }
         .lp-step-card:nth-child(5) { animation-delay: 0.32s; }
         .lp-step-num {
-            font-size: 0.75rem;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.72rem;
             font-weight: 700;
-            color: #1D63DC;
-            letter-spacing: 0.06em;
+            color: #FF6A00;
+            letter-spacing: 0.08em;
             margin-bottom: 0.35rem;
         }
         .lp-step-name {
-            font-size: 0.96rem;
+            font-size: 0.95rem;
             font-weight: 700;
-            color: #0B1F3A;
+            color: #F9FAFB;
             margin-bottom: 0.25rem;
         }
         .lp-step-text {
             font-size: 0.82rem;
-            color: #4A607A;
+            color: #9CA3AF;
             line-height: 1.4;
         }
 
@@ -192,22 +274,32 @@ def _inject_landing_styles() -> None:
             gap: 0.95rem;
         }
         .lp-feature-card {
-            background: #FFFFFF;
-            border: 1px solid #D6E2F0;
-            border-left: 4px solid #0B1F3A;
-            border-radius: 10px;
+            background-color: #161B22;
+            background-image:
+                linear-gradient(#FF6A00, #FF6A00), linear-gradient(#FF6A00, #FF6A00);
+            background-repeat: no-repeat;
+            background-size: 10px 2px, 2px 10px;
+            background-position: top right, top right;
+            border: 1px solid #2B3340;
+            border-left: 4px solid #FF6A00;
+            border-radius: 4px;
             padding: 1.05rem 1.15rem;
             animation: fadeUp 0.6s ease both;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .lp-feature-card:hover {
+            border-color: #FF6A00;
+            box-shadow: 0 0 16px rgba(255, 106, 0, 0.14);
         }
         .lp-feature-title {
-            font-size: 0.98rem;
+            font-size: 0.96rem;
             font-weight: 700;
-            color: #0B1F3A;
+            color: #F9FAFB;
             margin-bottom: 0.3rem;
         }
         .lp-feature-desc {
-            font-size: 0.85rem;
-            color: #4A607A;
+            font-size: 0.84rem;
+            color: #9CA3AF;
             line-height: 1.45;
         }
 
@@ -216,50 +308,55 @@ def _inject_landing_styles() -> None:
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 1rem;
-            background: #0B1F3A;
+            background: #161B22;
             color: #FFFFFF;
-            border-radius: 12px;
+            border-radius: 4px;
             padding: 1.35rem 1.6rem;
             margin-top: 1.8rem;
-            border: 1px solid #1B365D;
+            border: 1px solid #2B3340;
+            border-bottom: 3px solid #FF6A00;
         }
         .lp-stat-item {
             text-align: center;
             padding: 0.25rem 0.5rem;
         }
         .lp-stat-value {
+            font-family: 'JetBrains Mono', monospace;
             font-size: 1.65rem;
-            font-weight: 750;
-            color: #93C5FD;
+            font-weight: 700;
+            color: #FF6A00;
             margin-bottom: 0.2rem;
         }
         .lp-stat-label {
-            font-size: 0.86rem;
-            color: #E2ECF9;
-            font-weight: 500;
+            font-size: 0.82rem;
+            color: #D1D5DB;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
         }
 
         /* Footer */
         .lp-footer {
             margin-top: 2rem;
             padding: 1.25rem 1.4rem;
-            background: #FFFFFF;
-            border: 1px solid #D6E2F0;
-            border-radius: 10px;
+            background: #161B22;
+            border: 1px solid #2B3340;
+            border-radius: 4px;
             font-size: 0.85rem;
-            color: #334E68;
+            color: #D1D5DB;
             line-height: 1.6;
         }
         .lp-footer strong {
-            color: #0B1F3A;
+            color: #FFFFFF;
         }
         .lp-footer-note {
             margin-top: 0.45rem;
-            color: #5A718B;
+            color: #9CA3AF;
             font-size: 0.8rem;
         }
 
         @media (max-width: 900px) {
+            .lp-title { font-size: 1.85rem; }
             .lp-steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .lp-features-grid { grid-template-columns: 1fr; }
             .lp-stats-strip { grid-template-columns: 1fr; }
@@ -269,6 +366,7 @@ def _inject_landing_styles() -> None:
         @media (prefers-reduced-motion: reduce) {
             .lp-radar-beam,
             .lp-hyperbola-path,
+            .lp-led,
             .lp-step-card,
             .lp-feature-card {
                 animation: none !important;
@@ -280,7 +378,7 @@ def _inject_landing_styles() -> None:
             }
         }
         </style>
-        """,
+        """.replace("__DISPLAY_FONT_CSS__", display_font_css),
         unsafe_allow_html=True,
     )
 
@@ -296,13 +394,13 @@ def render_landing() -> None:
             <div class="lp-hero-bg">
                 <div class="lp-radar-beam"></div>
                 <svg class="lp-hyperbola-svg" viewBox="0 0 520 220" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path class="lp-hyperbola-path" d="M20 210 Q 130 55 240 210" stroke="#60A5FA" stroke-width="2.5"/>
-                    <path class="lp-hyperbola-path" d="M160 215 Q 290 35 420 215" stroke="#93C5FD" stroke-width="2"/>
-                    <path class="lp-hyperbola-path" d="M310 210 Q 410 85 510 210" stroke="#3B82F6" stroke-width="2.5"/>
+                    <path class="lp-hyperbola-path" d="M20 210 Q 130 55 240 210" stroke="#FF6A00" stroke-width="2.5"/>
+                    <path class="lp-hyperbola-path" d="M160 215 Q 290 35 420 215" stroke="#FACC15" stroke-width="2"/>
+                    <path class="lp-hyperbola-path" d="M310 210 Q 410 85 510 210" stroke="#FF8533" stroke-width="2.5"/>
                 </svg>
             </div>
             <div class="lp-hero-content">
-                <div class="lp-badge">Ground Penetrating Radar &amp; Subsurface Intelligence</div>
+                <div class="lp-badge"><span class="lp-led"></span>Ground Penetrating Radar &amp; Subsurface Control</div>
                 <h1 class="lp-title">AI-Based Underground Utility Detection, Mapping and Excavation Safety</h1>
                 <p class="lp-tagline">
                     Automated GPR B-scan preprocessing, YOLO hyperbola detection, physics-based depth estimation,
@@ -310,6 +408,7 @@ def render_landing() -> None:
                 </p>
             </div>
         </div>
+        <div class="lp-hazard-under"></div>
         """,
         unsafe_allow_html=True,
     )
