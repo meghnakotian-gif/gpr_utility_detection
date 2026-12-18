@@ -1,0 +1,8 @@
+path: data/simulated_hard
+train: images/train
+val: images/val
+names:
+  0: water_pipe
+  1: drainage
+  2: electrical_cable
+  3: communication_cable
