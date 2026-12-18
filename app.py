@@ -18,7 +18,12 @@ from modules.depth import (
     add_depth_estimates,
 )
 from modules.detect import CLASS_NAMES, detect, draw_detections, load_model
-from modules.mapping import build_utility_map, get_map_summary, plot_utility_map
+from modules.mapping import (
+    build_utility_map,
+    get_map_summary,
+    plot_cross_section,
+    plot_utility_map,
+)
 from modules.preprocess import preprocess
 from modules.safety import add_risk_assessments, generate_safety_warnings
 
@@ -548,9 +553,19 @@ def main() -> None:
                 with st.container(border=True):
                     if not detections:
                         st.info("No utilities detected in this scan.")
-                    fig = plot_utility_map(detections)
-                    st.pyplot(fig, use_container_width=True)
-                    plt.close(fig)
+                    tab_scan, tab_cross = st.tabs(["Scan Plot", "Cross-Section"])
+                    with tab_scan:
+                        fig = plot_utility_map(detections)
+                        st.pyplot(fig, use_container_width=True)
+                        plt.close(fig)
+                    with tab_cross:
+                        fig_cs = plot_cross_section(
+                            detections,
+                            image_width=cleaned_img.shape[1],
+                            max_depth_m=max_depth_m,
+                        )
+                        st.pyplot(fig_cs, use_container_width=True)
+                        plt.close(fig_cs)
 
                 # Section 6: Depth Estimation & Safety Warnings
                 st.divider()
